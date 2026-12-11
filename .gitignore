@@ -1,5 +1,5 @@
 build/
-data/
+/data/
 __pycache__/
 *.pyc
 sim_build/

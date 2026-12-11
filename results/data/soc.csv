@@ -1,0 +1,6 @@
+P,sw_multiply,sw_images,sw_cycles_per_image,images,hw_batch1_cycles_per_image,hw_batch1_accel_busy_per_image,hw_batch32_cycles_per_image,hw_batch32_accel_busy_per_image,mismatches,result
+1,libgcc,2,13136631,32,141156,140975,141065,140972,0,PASS
+2,libgcc,2,13136631,32,84848,84666,42647,42554,0,PASS
+4,libgcc,2,13136631,32,56736,56556,14566,14472,0,PASS
+8,libgcc,2,13136631,32,42688,42507,5796,5703,0,PASS
+8,bmul,2,2467896,32,42688,42507,5796,5703,0,PASS

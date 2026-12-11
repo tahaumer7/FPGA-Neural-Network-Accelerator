@@ -1,0 +1,11 @@
+config,top,params,synth_opts,yosys_LUT4,TRELLIS_COMB,TRELLIS_COMB_avail,TRELLIS_FF,TRELLIS_FF_avail,TRELLIS_RAMW,TRELLIS_RAMW_avail,DP16KD,DP16KD_avail,MULT18X18D,MULT18X18D_avail,ALU54B,ALU54B_avail,CCU2C,CCU2C_avail,pnr,fmax_mhz_median,fmax_mhz_all,critical_path_end
+P1,nnacc_top,P=1 BUSB=4 KMAX=1024,-,2993,4549,83640,2108,83640,16,10455,2,208,3,156,0,78,0,0,ok,81.7,81.9 81.7 81.1,mem_gnt_LUT4_B_Z
+P2,nnacc_top,P=2 BUSB=4 KMAX=1024,-,3215,4949,83640,2289,83640,24,10455,4,208,6,156,0,78,0,0,ok,83.2,83.2 83.5 79.8,st_err_TRELLIS_FF_Q_CE_LUT4_Z_C_LUT4_B_Z_LUT4_D_Z
+P4,nnacc_top,P=4 BUSB=4 KMAX=1024,-,3804,6000,83640,3155,83640,24,10455,8,208,18,156,0,78,0,0,ok,78.5,78.5 80.9 76.1,st_err_TRELLIS_FF_Q_CE_LUT4_Z_D_LUT4_B_Z_LUT4_D_1_Z
+P8,nnacc_top,P=8 BUSB=4 KMAX=1024,-,5782,9788,83640,6641,83640,24,10455,16,208,66,156,0,78,0,0,ok,81.2,81.2 79.8 83.4,st_err_TRELLIS_FF_Q_CE_LUT4_Z_C_LUT4_B_Z_LUT4_D_1_Z
+P16,nnacc_top,P=16 BUSB=4 KMAX=1024,-,13007,,,,,,,,,,,,,,,"failed: Unable to place cell 'u_array.g_row[1].g_col[1].u_pe.p_MULT18X18D_P0', no BELs remaining to implement cell type 'MULT18X18D'",,,
+P8_nodsp,nnacc_top,P=8 BUSB=4 KMAX=1024,-nodsp,22899,28259,83640,6641,83640,24,10455,16,208,0,156,0,78,0,0,ok,75.4,70.0 75.4 75.9,u_array.g_row[7].g_col[7].u_pe.acc_TRELLIS_FF_Q_LSR
+P16_nodsp,nnacc_top,P=16 BUSB=4 KMAX=1024,-nodsp,71872,,,,,,,,,,,,,,,"failed: Unable to find legal placement for cell 'u_array.g_row[3].g_col[11].u_pe.p_CCU2C_S0_B0_LUT4_Z_3_D_LUT4_A_Z_PFUMX_ALUT_Z_L6MUX21_D1_Z_LUT4_Z_C_LUT4_C_Z_LUT4_Z_1_C_LUT4_D_Z_LUT4_Z_1_C_LUT4_A_Z_LUT4_Z_D_LUT4_Z' after 10001 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",,,
+P8_bus16,nnacc_top,P=8 BUSB=16 KMAX=1024,-,8842,12854,83640,6939,83640,24,10455,64,208,66,156,0,78,0,0,ok,73.9,74.9 72.8 73.9,wbuf_q[19]
+SoC_P8,soc_top,P=8 KMAX=1024,-,7109,11883,83640,7156,83640,80,10455,16,208,66,156,0,78,0,0,ok,48.4,48.5 48.4 46.4,u_cpu.e_wb_sel_TRELLIS_FF_Q_LSR
+CPU_only,rv32i_pipe,BP=2 BTB_BITS=4 PHT_BITS=6,-,1990,2760,83640,721,83640,56,10455,0,208,0,156,0,78,0,0,ok,50.0,50.0 50.3 49.2,d_cf_LUT4_Z_A_LUT4_Z_B_LUT4_Z_D_LUT4_D_Z_LUT4_C_Z_LUT4_D_Z
