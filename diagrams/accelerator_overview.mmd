@@ -1,0 +1,11 @@
+flowchart LR
+  REG[registers +<br/>perf counters] --> FSM[tile sequencer FSM]
+  FSM --> DMA[DMA engine]
+  DMA -->|A rows| AB[input buffer<br/>P BRAM banks]
+  DMA -->|weight rows| WB[weight buffer<br/>P BRAM banks]
+  AB --> SK1[skew] --> SA[P x P systolic array<br/>INT8 x INT8 → INT32]
+  WB --> SK2[skew] --> SA
+  SA -->|drain one row per step| RQ[requant + ReLU<br/>7-stage pipeline]
+  RQ --> FF[result FIFO] --> PK[write packer] --> DMA
+  DMA <--> MEM[(memory, B bytes/beat)]
+  CPU[host CPU] -->|MMIO| REG

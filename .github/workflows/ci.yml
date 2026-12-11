@@ -1,0 +1,32 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog verilator yosys gcc-riscv64-unknown-elf
+          pip install numpy matplotlib pytest cocotb==2.1.0
+      - name: Lint (Verilator -Wall, P=1..16)
+        run: make lint
+      - name: Reference model tests
+        run: make test-python
+      - name: cocotb unit tests (exhaustive multiplier, requant, PE)
+        run: make test-unit
+      - name: Randomised system regression
+        run: make regress RUNS=1 JOBS=8
+      - name: MNIST through the RTL (1,000 images, bit-exact)
+        run: python3 verification/mnist_rtl.py --images 1000 --batch 500 --out /tmp/mnist.json
+      - name: RISC-V SoC firmware run
+        run: python3 riscv_integration/run_soc.py --quick
+      - name: Yosys synthesis smoke test (4x4, ECP5)
+        run: |
+          yosys -q -p "read_verilog -Irtl rtl/*.v; chparam -set P 4 nnacc_top; synth_ecp5 -top nnacc_top; stat" | tail -20

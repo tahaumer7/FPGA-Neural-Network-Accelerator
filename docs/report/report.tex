@@ -1,0 +1,383 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx,booktabs,amsmath,amssymb,hyperref,xcolor,caption,subcaption,enumitem,microtype}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+\graphicspath{{../../results/}}
+\setlist{itemsep=1pt,topsep=3pt}
+\captionsetup{font=small}
+
+\title{\textbf{A Parameterized INT8 Output-Stationary Systolic Accelerator\\for Neural-Network Inference on FPGA, Integrated with an RV32I Processor}\\[4pt]
+\large Technical report}
+\author{Muhammad Taha Umer\\\small\url{https://github.com/tahaumer7/FPGA-Neural-Network-Accelerator}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report describes the design, verification and evaluation of a configurable
+hardware accelerator for quantized neural-network inference. The accelerator is
+a $P\times P$ output-stationary systolic array of signed INT8 multiply-accumulate
+units with 32-bit accumulators. It includes a DMA engine, block-RAM operand
+buffers, a pipelined requantization and ReLU unit, and a memory-mapped register
+interface, all in synthesizable Verilog. A bit-accurate Python model of the
+arithmetic serves as the reference for every test. Over fifteen hardware
+configurations, 1{,}920 random matrix-multiplication jobs and 120 deliberately
+invalid jobs match the model byte for byte. All 10{,}000 MNIST test images pass
+through the RTL with no mismatch, at 97.83\% INT8 accuracy (FP32: 97.82\%).
+Mutation testing detects all 18 injected faults. After place-and-route on a
+Lattice ECP5 LFE5U-85F, the $8\times8$ configuration reaches 81.2\,MHz with
+9{,}788 logic cells and 66 DSP blocks, and sustains 18.4 MAC/cycle (an estimated
+3.0\,GOPS) on a $256^3$ GEMM. A closed-form cycle model matches the hardware
+performance counters exactly. It shows that with a 32-bit memory port,
+batch-1 fully connected layers are limited to $PB/(P+B) < 4$ MAC/cycle whatever
+the array size. Finally, the accelerator is attached to the author's
+five-stage RV32I processor as a memory-mapped bus master. In cycle-accurate
+simulation, MNIST inference takes 58$\times$ (batch 1) and 426$\times$ (batch 32)
+fewer cycles than the best software implementation on the same core, which has
+no hardware multiplier. All results are from simulation and place-and-route;
+no physical board was used.
+\end{abstract}
+
+\section{Introduction}
+Neural-network inference is dominated by multiply-accumulate (MAC) operations
+on large matrices. A general-purpose processor executes them one at a time, and
+a small embedded core without a hardware multiplier executes them very slowly.
+Spatial architectures such as systolic arrays~\cite{kung1982} exploit the
+regularity of matrix products. They move operands between neighbouring
+processing elements (PEs), so each value fetched from memory is used many
+times. Google's TPU~\cite{jouppi2017} made this approach widely known.
+Frameworks such as Gemmini~\cite{genc2021} and CFU Playground~\cite{prakash2022}
+made it accessible for RISC-V research.
+
+The goal of this project was to build such an accelerator from first principles
+at a scale an undergraduate can fully understand and verify, and to measure,
+not assume, how its performance depends on array size, memory bandwidth and
+workload shape. The contributions are:
+\begin{enumerate}
+\item a parameterized output-stationary INT8 systolic accelerator with its own
+DMA and requantization pipeline, lint-clean in Verilator for $P = 1\ldots16$;
+\item a verification flow that combines exhaustive unit tests, randomized
+system tests under memory back-pressure, whole-memory comparison and
+mutation testing, and that ends in bit-exact inference on the full MNIST test set;
+\item a measured study of array size, bus width and operand reuse, explained
+by a closed-form cycle model that matches the hardware counters exactly;
+\item integration with an independently designed RV32I pipeline, with
+cycle-accurate comparisons against software on the same core.
+\end{enumerate}
+
+\section{Background and related work}
+\paragraph{Systolic arrays and dataflows.} Kung~\cite{kung1982} introduced
+systolic arrays as regular grids of PEs that pass data rhythmically to
+neighbours. For DNN accelerators, Chen et al.~\cite{chen2016} and Sze et
+al.~\cite{sze2017} classify dataflows by the operand that stays in place:
+\emph{weight-stationary} (the TPU's $256\times256$ array~\cite{jouppi2017}),
+\emph{output-stationary}, \emph{input-stationary} and \emph{row-stationary}
+(Eyeriss). The best choice depends on which operand is reused most and on the
+cost of moving partial sums.
+\paragraph{RISC-V accelerator integration.} Gemmini~\cite{genc2021} generates
+systolic arrays attached to Rocket cores through the RoCC interface, with
+scratchpads and DMA. It targets full SoCs and ASIC flows. CFU
+Playground~\cite{prakash2022} accelerates TinyML on FPGAs by adding small
+custom instructions to a VexRiscv soft core. Several open-source student
+projects combine a fixed $4\times4$ systolic array with a soft RISC-V core on
+ECP5 FPGAs. Those reviewed for this work have the CPU copy operands into the
+array and report neither end-to-end network inference nor a bandwidth analysis.
+\paragraph{Integer inference.} Jacob et al.~\cite{jacob2018} describe
+integer-only inference with INT8 weights and activations, INT32 accumulation
+and a fixed-point requantization multiplier. This work uses a symmetric
+(zero-point-free) variant of that scheme.
+\paragraph{Performance models.} The roofline model~\cite{williams2009} bounds
+throughput by compute peak and by memory bandwidth times operational intensity.
+It is used here to interpret the bandwidth experiments.
+
+\section{Problem statement}
+Design an accelerator that executes quantized fully connected layers
+$\mathrm{OUT}=\phi(\mathrm{rq}(A W^{\mathsf T}+b))$ with INT8 operands, and that is
+(i) parameterized in array size and bus width, (ii) bit-exact with a software
+reference, including rounding and saturation, (iii) implementable on a
+mid-range open-toolchain FPGA, and (iv) usable from a simple RV32I processor.
+Then answer: how do array size, memory bandwidth and workload size determine
+throughput, utilisation and resource efficiency?
+
+\section{System architecture}
+\begin{figure}[t]
+\centering\footnotesize
+\begin{verbatim}
+ registers/perf counters -> tile FSM -> DMA <==== memory (B bytes/beat)
+                                   |     |  ^
+                    A rows ---> input buffer (P BRAM banks) -> skew --+
+                    W rows ---> weight buffer(P BRAM banks) -> skew --+-> P x P array
+                    bias   ---> bias registers ---------------+       |
+                                                              v       v  (drain row by row)
+                            write packer <- result FIFO <- requant + ReLU (7 stages)
+\end{verbatim}
+\caption{Accelerator block diagram (Mermaid versions in \texttt{docs/}).}
+\label{fig:block}
+\end{figure}
+Figure~\ref{fig:block} shows the blocks. One job computes
+$\mathrm{OUT}[M][N]=\phi(\mathrm{rq}(A[M][K]\,W[N][K]^{\mathsf T}+b[N]))$. $W$ is stored in
+PyTorch's \texttt{nn.Linear} layout, and $\mathrm{OUT}$ has the layout of $A$, so
+the output of one layer is directly the input of the next.
+
+\paragraph{Dataflow.} The array is \emph{output-stationary}. PE$(i,j)$ keeps the
+accumulator of output $(i,j)$, activations flow left to right and weights flow
+top to bottom. Two triangular skew buffers delay lane $i$ by $i$ cycles, so
+$A[i][k]$ and $W[j][k]$ meet in PE$(i,j)$ at cycle $k+i+j$. The choice is
+justified in Section~\ref{sec:math}. In short, for $K = 784$ it avoids moving
+any 32-bit partial sum, and each output is requantized only once.
+
+\paragraph{PE.} Each PE has registered operands, a signed $8\times8$ multiplier
+(one ECP5 \texttt{MULT18X18D}), a registered product and an $ACC_W$-bit
+accumulator with a sticky overflow detector. After the compute phase, a
+\emph{shift} control moves every accumulator row up by one. The tile is read out
+through a $P$-wide port in $P$ steps, which avoids a $P^2$-input multiplexer.
+
+\paragraph{Buffers and DMA.} Each operand buffer has $P$ banks, one per array
+lane, each $B$ bytes wide and $K_{\max}/B$ words deep, so one bus beat is one
+bank write. The DMA issues one request per cycle under a request/grant
+handshake. It accepts in-order read data of any latency and writes byte-strobed
+beats. With \texttt{REUSE\_A} set, the $P$ rows of $A$ stay in the buffer while
+all $\lceil N/P\rceil$ weight tiles are processed.
+
+\paragraph{Requantization and write-back.} A single seven-stage pipeline
+(input register, bias add, two $17\times17$ products, combine, rounding add,
+arithmetic shift, saturation and ReLU) processes one accumulator per cycle. The
+results pass through a 16-entry FIFO to a packer that merges consecutive bytes
+into bus beats. The FIFO's registered almost-full flag stops the drain under
+memory back-pressure. Without it, a combinational path would run from the bus
+handshake into the clock enable of every accumulator.
+
+\paragraph{Control.} A one-cycle configuration check rejects invalid jobs
+(zero or oversized dimensions, misalignment, illegal shift) before any memory
+access. Counters record total, load, compute and drain cycles, bus beats and
+tiles.
+
+\section{Mathematical foundations}\label{sec:math}
+\paragraph{Quantization.} With symmetric scales, $x\approx s_x\hat x$ for an
+integer code $\hat x$. A layer computes
+\begin{equation}
+\hat y=\mathrm{clamp}\!\left(\left\lfloor \tfrac{s_a s_w}{s_y}\,(\textstyle\sum_k \hat a_k\hat w_k+\hat b)+\tfrac12\right\rfloor,-128,127\right),\qquad \hat b=\mathrm{round}\!\left(\tfrac{b}{s_a s_w}\right).
+\end{equation}
+The real factor $s_a s_w/s_y$ is stored as $M_q 2^{-S}$ with
+$M_q\in[2^{15},2^{16})$, a relative error of at most $2^{-16}$. The hardware then
+computes $r=(\,(acc+\hat b)M_q+2^{S-1})\gg S$ exactly, with arithmetic shift,
+which is round-half-up.
+
+\paragraph{Accumulator bounds.} $|\hat a\hat w|\le 2^{14}$, so $|acc|\le K\,2^{14}$.
+A 32-bit accumulator cannot overflow for $K\le 2^{17}$. With $K_{\max}=1024$,
+overflow is impossible by construction. The overflow detector is tested with
+18- and 20-bit accumulator builds. $acc+\hat b$ needs 33 bits and the product
+with $M_q$ needs 50 bits; the datapath keeps both exactly.
+
+\paragraph{Dataflow argument.} Per output tile, an output-stationary array
+reads $P\cdot K$ activation bytes and $P\cdot K$ weight bytes and performs
+$P^2K$ MACs. Each fetched byte is therefore used $P$ times, and the $P^2$ partial
+sums never move until they are final. A weight-stationary array with
+$K>P$ must spill partial sums every $P$ steps of $K$. For MNIST layer~1
+($K=784$, $P=8$) that would mean 98 partial-sum spills per output.
+
+\paragraph{Cycle model.} For a tile with $r_a$ valid rows and $c_w$ valid
+columns, on a $B$-byte bus with no stalls:
+\begin{align}
+T_{\text{tile}} &= \underbrace{[\text{new A}]\,(r_aK/B+2)}_{\text{load }A}+\underbrace{[\text{bias}](c_w+2)}_{\text{bias}}+\underbrace{c_wK/B+2}_{\text{load }W}+\underbrace{K+2P+2}_{\text{clear + compute}}+\underbrace{r_ac_w+11}_{\text{drain}},
+\end{align}
+plus one configuration cycle per job. For a large $n^3$ GEMM with $P\mid n$ and
+A reuse, a tile performs $P^2n$ MACs in about $n(1+P/B)+P^2$ cycles, so
+\begin{equation}
+\text{MAC/cycle}\;\to\;\frac{P^2B}{B+P}\quad(n\to\infty),\qquad\text{and with ideal load/compute overlap}\;\to\;P\min(P,B).
+\end{equation}
+For a batch-1 layer ($M=1$), each weight byte is used once:
+\begin{equation}
+\text{MAC/cycle}\le\frac{P\,K}{PK/B+K}=\frac{PB}{P+B}<B .\label{eq:b1}
+\end{equation}
+
+\section{Implementation methodology}
+The RTL is Verilog-2005 (10 modules plus a register-map header, 863 lines including comments) and lint-clean under
+\texttt{verilator -Wall} for $P\in\{1,2,4,8,16\}$ and $B\in\{4,16\}$. The model
+is a 784--128--64--10 MLP trained in PyTorch (10 epochs, Adam, seed 0, CPU) on
+pixels in $[0,1]$. The input codes are $\mathrm{round}(127x)$. Weights use
+per-tensor symmetric INT8, and hidden activation scales are calibrated on 2{,}000
+training images. The calibration percentile (max, 99.99 or 99.9) is chosen on a
+separate set of 5{,}000 training images, never on the test set. The last layer
+uses RAW32 output, so the argmax runs on INT32 logits.
+
+Timing closure was driven by nextpnr's critical-path reports. The 8$\times$8
+design started at 51.6\,MHz. Six changes raised it to 81.2\,MHz: requant stage
+splitting with a precomputed rounding constant, registered tile-edge counts,
+registered buffer outputs, an input register in front of requant, a split
+$33\times17$ product, and the result FIFO. The remaining critical paths are in
+control logic.
+
+\section{Verification methodology}
+\begin{table}[t]\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lll@{}}\toprule
+Level & Scope & Result\\\midrule
+Reference model (pytest) & 15{,}000 requant vectors vs exact rationals; scale quantization; wrap; overflow & pass\\
+\texttt{mul\_s8} (cocotb) & all 65{,}536 operand pairs & pass\\
+\texttt{requant} (cocotb) & 26{,}912 directed + random vectors, 4 modes, latency & pass\\
+\texttt{mac\_pe} (cocotb) & 600 random sequences, idle cycles, drain, overflow, ACC$_W$ 32/18 & pass\\
+System, random jobs & 1{,}920 jobs + 120 invalid jobs, 15 configurations & 0 failures\\
+\quad of which with back-pressure & 20--70\% grant-low, read latency $\le 6$ & 0 failures\\
+\quad of which overflowing & ACC$_W$ = 18/20 & flags and wrap match\\
+Cycle model & every stall-free job vs hardware counters & exact\\
+MNIST through RTL & 10{,}000 images, all hidden bytes and logits & 0 mismatches\\
+RISC-V SoC & MNIST and GEMM firmware, 4 array sizes & bit-exact\\
+Mutation testing & 18 injected faults & 18/18 detected\\\bottomrule
+\end{tabular}}
+\caption{Verification summary.}\label{tab:ver}
+\end{table}
+Table~\ref{tab:ver} summarizes the flow. The system testbench serves the DMA
+port from a behavioural memory with random grant suppression and random
+in-order read latency. Each run executes a batch of random jobs: random shapes,
+seven operand distributions (including all $+127$ and all $-128$), random
+strides, flags, scales and biases up to $\pm2^{31}$. The whole 1\,MiB memory
+image, pre-filled with random bytes, is then compared with the reference. This
+detects wrong results, stray writes and wrong byte strobes. Mutation testing
+injects one fault at a time into a copy of the RTL. Two lessons came out of it.
+One surviving mutant turned out to be equivalent and was replaced, and the
+directed saturation-boundary unit tests were added because of it. A mutant that
+raised the FIFO threshold survived the original stall settings, which led to a
+heavy back-pressure configuration (70\%) that now detects it.
+
+\section{Experimental setup}
+RTL simulation: Icarus Verilog 12.0 (regression, unit tests) and Verilator
+5.020 (benchmarks, MNIST, SoC). Synthesis: Yosys 0.33 \texttt{synth\_ecp5};
+place-and-route: nextpnr-ecp5 0.6~\cite{shah2019}, LFE5U-85F, CABGA381, out-of-context, 150\,MHz
+target, three seeds with the median reported. Firmware: riscv64-unknown-elf-gcc
+13.2, \texttt{-march=rv32i -O2}. All cycle counts are measured in simulation.
+GOPS values multiply measured MAC/cycle by post-route Fmax ($2$ operations per
+MAC) and are labelled as estimates. No power figures are given, since the open
+ECP5 flow provides no power estimate and no board was used.
+
+\section{Performance analysis}
+\begin{figure}[t]\centering
+\includegraphics[width=.49\linewidth]{fig1_scaling.png}\hfill
+\includegraphics[width=.49\linewidth]{fig3_roofline.png}
+\caption{Left: measured throughput vs GEMM size for each array size (4-byte
+bus). Right: roofline view of all bandwidth runs.}\label{fig:scal}
+\end{figure}
+\begin{figure}[t]\centering
+\includegraphics[width=.98\linewidth]{fig2_cycle_breakdown.png}
+\caption{Cycle breakdown from the hardware counters, MNIST layer 1.}\label{fig:brk}
+\end{figure}
+\paragraph{Array size.} On a $256^3$ GEMM, throughput is 0.75, 2.49, 7.30, 18.4
+and 39.4 MAC/cycle for $P=1,2,4,8,16$, and utilisation falls from 75\% to 15\%
+(Fig.~\ref{fig:scal}). The cycle model gives the cause. Weight loading grows as
+$P\,n/B$ per tile while compute stays at $n$, so the asymptote is $P^2B/(B+P)$:
+21.3 for $P=8$, of which 18.4 is reached at $n=256$.
+
+\paragraph{Batch size and bandwidth.} At batch 1 (Fig.~\ref{fig:brk}, left), MNIST
+layer 1 spends about 25{,}000 cycles streaming 100\,KB of weights at 4\,B/cycle
+for every array size. The $8\times8$ array achieves 2.60 MAC/cycle against the
+bound of 2.67 from Eq.~\eqref{eq:b1}, a utilisation of 4\%. At batch 32,
+weights are reused across the batch and compute dominates. Per image, batch 32
+is 7.5$\times$ faster than batch 1 on the same hardware.
+
+\paragraph{Bus width, reuse and latency.} For $P=8$, widening the bus from 4 to
+16\,B gives 1.8$\times$ on GEMM-256 and 2.0$\times$ on batch-1 layer 1. Going from
+$8\times8$ to $16\times16$ at 4\,B gives only 1.2$\times$ on batch-1 layer 1.
+Disabling A reuse doubles read traffic (2.20$\to$4.23\,MB) and costs 1.56$\times$
+on GEMM-256. Raising read latency from 1 to 8 cycles costs 0.6--1.5\%, because
+requests are pipelined.
+
+\paragraph{Resources.} Table~\ref{tab:syn} lists the place-and-route results.
+The fixed cost (DMA, control, requant: about 4{,}500 logic cells and 3 DSPs)
+dominates up to $4\times4$. Each PE adds one DSP and about 80 logic cells, or
+about 290 logic cells if the multipliers are built from LUTs. $16\times16$ does
+not fit the device either way. Estimated GOPS per thousand logic cells is 0.03,
+0.08, 0.19 and 0.31 for $P=1,2,4,8$, so $8\times8$ is the most logic-efficient
+configuration. Per DSP, $2\times2$ (0.068) and $4\times4$ (0.064) beat
+$8\times8$ (0.045).
+\begin{table}[t]\centering\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Configuration & Logic cells & FFs & DSP & BRAM & Fmax (MHz)\\\midrule
+$1\times1$ & 4{,}549 & 2{,}108 & 3 & 2 & 81.7\\
+$2\times2$ & 4{,}949 & 2{,}289 & 6 & 4 & 83.2\\
+$4\times4$ & 6{,}000 & 3{,}155 & 18 & 8 & 78.5\\
+$8\times8$ & 9{,}788 & 6{,}641 & 66 & 16 & 81.2\\
+$8\times8$, LUT multipliers & 28{,}259 & 6{,}641 & 0 & 16 & 75.4\\
+$8\times8$, 16-byte bus & 12{,}854 & 6{,}939 & 66 & 64 & 73.9\\
+$16\times16$ & \multicolumn{5}{l}{does not fit: 258 DSPs needed, 156 available}\\
+$16\times16$, LUT multipliers & \multicolumn{5}{l}{does not fit: 88{,}126 / 83{,}640 logic cells}\\
+RV32I CPU & 2{,}760 & 721 & 0 & 0 & 50.0\\
+SoC (CPU + $8\times8$) & 11{,}883 & 7{,}156 & 66 & 16 & 48.4\\\bottomrule
+\end{tabular}
+\caption{Post place-and-route results, LFE5U-85F (out-of-context, median of three seeds).}\label{tab:syn}
+\end{table}
+
+\section{Comparative results on the RISC-V SoC}
+\begin{figure}[t]\centering
+\includegraphics[width=.6\linewidth]{fig6_soc_mnist.png}\hfill
+\includegraphics[width=.38\linewidth]{fig7_offload_crossover.png}
+\caption{Left: MNIST cycles per image on the SoC (log scale). Right: GEMM offload
+speed-up vs problem size, driver overhead included.}\label{fig:soc}
+\end{figure}
+The accelerator was attached to the author's five-stage RV32I core (small
+bimodal predictor). Its registers sit at \texttt{0x2000\_0000} and its DMA uses
+the second port of a dual-port RAM. The core has combinational memory ports, no
+stall input, no interrupts and no custom-instruction interface. A memory-mapped
+bus master with polling is therefore the least intrusive design. Every result
+in Fig.~\ref{fig:soc} is bit-exact against the Python reference. Per MNIST
+image, software takes 13.1\,M cycles with libgcc's \texttt{\_\_mulsi3} and 2.47\,M
+with a branchless multiply. The $8\times8$ accelerator takes 42{,}688 cycles at
+batch 1 and 5{,}796 at batch 32: 58$\times$ and 426$\times$ fewer than the best
+software. Driver overhead is about 60 cycles per layer. For $n^3$ GEMMs, the
+accelerator is faster at every tested size from $n=4$ (15$\times$ with a single
+PE) to $n=64$ (1{,}308$\times$ with $8\times8$).
+
+These ratios are fair in the sense that both sides run the same integer
+algorithm on the same clock in one simulation. They are also flattering,
+because RV32I lacks a multiplier and each software MAC costs 20--120 cycles. A
+core with the M extension would need on the order of 5 cycles per MAC. That
+number is an estimate; no RV32IM core was built.
+
+\section{Limitations}
+\begin{itemize}
+\item No physical FPGA measurement and no power analysis.
+\item Loading, compute and drain do not overlap. This is the main cause of the
+29\% utilisation at $8\times8$ on large GEMMs.
+\item The 32-bit memory port in the SoC caps batch-1 throughput below
+4\,MAC/cycle.
+\item Per-tensor symmetric quantization only; fully connected layers only in the
+verified flow.
+\item The SoC RAM is a simulation model, and the CPU polls for completion.
+\item Verification is simulation-based; there are no formal proofs and no
+post-route timing simulation.
+\end{itemize}
+
+\section{Future work}
+Double-buffering the weight buffer would overlap DMA with compute. The model
+predicts the large-GEMM bound rising from $P^2B/(B+P)$ to $P\min(P,B)$, i.e.
+from 21.3 to 32 MAC/cycle at $P=8$, $B=4$. A wider weight port is the main
+lever for batch-1 latency. Other planned work: im2col address generation in
+the DMA for convolution, per-channel requantization, formal properties for the
+FIFO, packer and DMA counters, and bring-up on an ECP5-85F board with a real
+block-RAM SoC, where Fmax and power can be measured.
+
+\section{Conclusion}
+A complete, parameterized INT8 systolic accelerator was designed, verified
+bit-exactly from the multiplier up to full-test-set MNIST inference, placed and
+routed on an ECP5 at 81\,MHz for an $8\times8$ array, and integrated with an
+RV32I processor in cycle-accurate simulation. The main finding is that memory
+bandwidth, not PE count, limits small-batch inference in this class of design.
+A closed-form model predicts that limit exactly and is confirmed by the
+hardware counters. The most effective improvements are therefore batching,
+operand reuse, wider memory ports and load/compute overlap, rather than larger
+arrays.
+
+\begin{thebibliography}{9}\small
+\bibitem{kung1982} H.~T. Kung, ``Why systolic architectures?,'' \emph{IEEE Computer}, vol.~15, no.~1, pp.~37--46, 1982.
+\bibitem{jouppi2017} N.~P. Jouppi \emph{et al.}, ``In-datacenter performance analysis of a Tensor Processing Unit,'' in \emph{Proc. ISCA}, 2017. arXiv:1704.04760.
+\bibitem{chen2016} Y.-H. Chen, J.~Emer, and V.~Sze, ``Eyeriss: A spatial architecture for energy-efficient dataflow for convolutional neural networks,'' in \emph{Proc. ISCA}, 2016.
+\bibitem{sze2017} V.~Sze, Y.-H. Chen, T.-J. Yang, and J.~Emer, ``Efficient processing of deep neural networks: A tutorial and survey,'' \emph{Proc. IEEE}, vol.~105, no.~12, 2017. arXiv:1703.09039.
+\bibitem{genc2021} H.~Genc \emph{et al.}, ``Gemmini: Enabling systematic deep-learning architecture evaluation via full-stack integration,'' in \emph{Proc. DAC}, 2021. arXiv:1911.09925.
+\bibitem{prakash2022} S.~Prakash \emph{et al.}, ``CFU Playground: Full-stack open-source framework for tiny machine learning (tinyML) acceleration on FPGAs,'' arXiv:2201.01863, 2022.
+\bibitem{jacob2018} B.~Jacob \emph{et al.}, ``Quantization and training of neural networks for efficient integer-arithmetic-only inference,'' in \emph{Proc. CVPR}, 2018. arXiv:1712.05877.
+\bibitem{williams2009} S.~Williams, A.~Waterman, and D.~Patterson, ``Roofline: An insightful visual performance model for multicore architectures,'' \emph{Commun. ACM}, vol.~52, no.~4, pp.~65--76, 2009.
+\bibitem{shah2019} D.~Shah \emph{et al.}, ``Yosys+nextpnr: An open source framework from Verilog to bitstream for commercial FPGAs,'' arXiv:1903.10407, 2019.
+\end{thebibliography}
+\end{document}

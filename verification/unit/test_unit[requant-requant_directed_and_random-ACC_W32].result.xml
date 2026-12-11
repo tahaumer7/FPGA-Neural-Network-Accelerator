@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="cocotb tests"><testsuite name="cocotb_units" errors="0" failures="1" skipped="0" tests="1" time="0.712" timestamp="2026-12-11T12:22:26.303234+00:00" hostname="vm"><testcase classname="cocotb_units" name="requant_directed_and_random" time="0.712"><failure message="requant(acc=-1, bias=-2147483648, M=1, S=0, relu=0, raw32=1): got 2147483647 want -2147483648&#10;assert 2147483647 == -2147483648" type="AssertionError">Traceback (most recent call last):
+  File "/home/user/acc/verification/unit/cocotb_units.py", line 90, in requant_directed_and_random
+    await requant_drive(dut, vec, relu, raw32)
+  File "/home/user/acc/verification/unit/cocotb_units.py", line 64, in requant_drive
+    assert got == want, f"requant(acc={acc}, bias={bias}, M={m}, S={sh}, relu={relu}, raw32={raw32}): got {got} want {want}"
+AssertionError: requant(acc=-1, bias=-2147483648, M=1, S=0, relu=0, raw32=1): got 2147483647 want -2147483648
+assert 2147483647 == -2147483648
+</failure><properties><property name="cocotb" value="True" /><property name="random_seed" value="1796991745" /><property name="file" value="/home/user/acc/verification/unit/cocotb_units.py" /><property name="line" value="69" /><property name="sim_time_unit" value="ns" /><property name="sim_time_start" value="0.0" /><property name="sim_time_stop" value="257125.0" /><property name="sim_time_duration" value="257125.0" /><property name="sim_time_ratio" value="361369.3069724892" /></properties><system-err>Test failed with COCOTB_RANDOM_SEED=1796991745
+</system-err></testcase></testsuite></testsuites>

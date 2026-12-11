@@ -1,0 +1,78 @@
+{
+ "killed": 18,
+ "total": 18,
+ "mutants": [
+  {
+   "mutant": "requant: truncate instead of round",
+   "killed": true
+  },
+  {
+   "mutant": "requant: wrong int8 saturation value",
+   "killed": true
+  },
+  {
+   "mutant": "requant: ReLU tests the wrong bit",
+   "killed": true
+  },
+  {
+   "mutant": "requant: wrong int32 positive saturation value",
+   "killed": true
+  },
+  {
+   "mutant": "requant: no int32 negative saturation",
+   "killed": true
+  },
+  {
+   "mutant": "requant: rounding constant one bit too large",
+   "killed": true
+  },
+  {
+   "mutant": "multiplier: operand b treated as unsigned",
+   "killed": true
+  },
+  {
+   "mutant": "PE: overflow flag not sticky",
+   "killed": true
+  },
+  {
+   "mutant": "compute phase one cycle too short",
+   "killed": true
+  },
+  {
+   "mutant": "skew buffer: every lane delayed by one",
+   "killed": true
+  },
+  {
+   "mutant": "packer: full-word strobes",
+   "killed": true
+  },
+  {
+   "mutant": "drain: bias of column 0 for all columns",
+   "killed": true
+  },
+  {
+   "mutant": "tiling: weight tile pointer advances one row",
+   "killed": true
+  },
+  {
+   "mutant": "DMA: beat address step fixed at 4 bytes",
+   "killed": true
+  },
+  {
+   "mutant": "edge tile: one extra activation lane enabled",
+   "killed": true
+  },
+  {
+   "mutant": "write-back FIFO: almost-full threshold too high",
+   "killed": true
+  },
+  {
+   "mutant": "config check: K > KMAX accepted",
+   "killed": true
+  },
+  {
+   "mutant": "drain: output row stride ignored",
+   "killed": true
+  }
+ ]
+}

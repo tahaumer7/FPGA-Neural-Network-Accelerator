@@ -1,0 +1,17 @@
+Output-stationary 3x3 example (P = 3). Lane i of A is delayed i cycles and lane
+j of W is delayed j cycles by the skew buffers, so A[i][k] and W[k][j] meet in
+PE(i,j) at cycle k + i + j.
+
+             W[.][0]   W[.][1]   W[.][2]        (weights flow down)
+               |         |         |
+ A[0][.] -->[PE00]--->[PE01]--->[PE02]          acc00 += a*w   (one output each)
+               |         |         |
+ A[1][.] -->[PE10]--->[PE11]--->[PE12]          (activations flow right)
+               |         |         |
+ A[2][.] -->[PE20]--->[PE21]--->[PE22]
+               ^         ^         ^
+          drain: each "shift" moves every accumulator row up by one; the top
+          row leaves through a P-wide port to the requantization unit.
+
+ PE:   a_in --[reg]--> a_out      prod <= a_in * b_in        (registered)
+       b_in --[reg]--> b_out      acc  <= acc + prod         (ACC_W bits, sticky overflow flag)

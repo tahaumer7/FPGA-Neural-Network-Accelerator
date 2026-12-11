@@ -1,0 +1,19 @@
+flowchart LR
+  subgraph ACC[nnacc_top]
+    REG[register file<br/>+ perf counters] --> FSM[control FSM<br/>tile sequencer]
+    FSM --> DMA[DMA / memory controller<br/>req-gnt, in-order reads]
+    DMA -->|A rows| AB[input buffer<br/>P banks BRAM]
+    DMA -->|Wt rows| WB[weight buffer<br/>P banks BRAM]
+    DMA -->|bias| BR[bias registers]
+    AB --> SKA[skew buffer]
+    WB --> SKW[skew buffer]
+    SKA --> SA[P x P systolic array<br/>output-stationary MAC PEs]
+    SKW --> SA
+    SA -->|drain: one row per step| RQ[requant + ReLU<br/>7-stage pipeline]
+    BR --> RQ
+    RQ --> FIFO[result FIFO]
+    FIFO --> PK[write packer<br/>byte strobes]
+    PK --> DMA
+  end
+  CPU[host / RISC-V core] -->|MMIO registers| REG
+  DMA <-->|BUSB-byte bus| MEM[(shared memory)]

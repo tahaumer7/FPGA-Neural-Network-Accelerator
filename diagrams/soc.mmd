@@ -1,0 +1,7 @@
+flowchart LR
+  CPU[rv32i_pipe] -- imem --> RAM[(dual-port RAM)]
+  CPU -- dmem --> DEC{address decode}
+  DEC -- 0x0xxx_xxxx --> RAM
+  DEC -- 0x2000_00xx --> REGS[accelerator registers]
+  ACC[nnacc_top P x P] -- DMA port, 32-bit --> RAM
+  REGS --- ACC

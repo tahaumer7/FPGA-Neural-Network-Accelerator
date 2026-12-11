@@ -1,0 +1,16 @@
+{
+ "P": 8,
+ "BUSB": 4,
+ "images": 10000,
+ "batch": 500,
+ "rtl_accuracy": 0.9783,
+ "mismatching_rows": 0,
+ "cycles_per_layer": [
+  51485420,
+  5246540,
+  721180
+ ],
+ "cycles_per_image": 5745.314,
+ "sim": "verilator",
+ "seconds": 49.0
+}
